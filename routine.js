@@ -68,6 +68,9 @@ function normalizeRoutine(routine) {
       lat: Number.isFinite(Number(place.lat)) && place.lat !== '' && place.lat !== undefined ? Number(place.lat) : DEFAULT_PLACE.lat,
       lng: Number.isFinite(Number(place.lng)) && place.lng !== '' && place.lng !== undefined ? Number(place.lng) : DEFAULT_PLACE.lng
     },
+    // Three check-in reminders a day, tied to prayers: pick the day's one move
+    // after Fajr, a nudge after Dhuhr, one spending number after Isha.
+    nudges: { on: !(r.nudges && r.nudges.on === false) },
     google: {
       clientId: String(google.clientId || ''),
       calendarId: String(google.calendarId || ''),
@@ -225,6 +228,44 @@ function prayerEvents(routine, fromDate, days = PRAYER_DAYS_AHEAD) {
   return out;
 }
 
+/* ---------- Check-in reminders ----------
+   Each one opens the check-in page, asks for one small thing, and never
+   shows a debt number. Times follow the prayers, so they move with them. */
+const NUDGES = [
+  { id: 'fajr', after: 15, summary: 'Pick today’s one move (30 seconds)',
+    text: 'One thing that brings money in today. Open the check-in, choose it, done.' },
+  { id: 'dhuhr', after: 20, summary: 'Your one move: did it happen?',
+    text: 'If not yet, 10 minutes is enough to start. Tick it when it is done.' },
+  { id: 'isha', after: 20, summary: 'Close the day: one number',
+    text: 'What did you spend today? One number, one box. 20 seconds.' }
+];
+
+function nudgeEvents(routine, fromDate, days = PRAYER_DAYS_AHEAD, appUrl = '') {
+  if (!routine.nudges || !routine.nudges.on) return [];
+  const out = [];
+  const { lat, lng } = routine.prayers;
+  const link = appUrl ? `
+
+Open the check-in: ${appUrl}#checkin` : '';
+  for (let i = 0; i < days; i++) {
+    const date = addDays(fromDate, i);
+    const times = prayerTimes(date, lat, lng);
+    NUDGES.forEach(n => {
+      const start = new Date(times[n.id].getTime() + n.after * 60000);
+      const event = {
+        summary: n.summary,
+        description: n.text + link,
+        start: { dateTime: start.toISOString(), timeZone: ROUTINE_TZ },
+        end: { dateTime: new Date(start.getTime() + 10 * 60000).toISOString(), timeZone: ROUTINE_TZ },
+        reminders: POPUP_AT_START,
+        extendedProperties: { private: { upAgain: `nudge:${date}:${n.id}` } }
+      };
+      out.push({ key: `nudge:${date}:${n.id}`, event, sig: eventSignature(event) });
+    });
+  }
+  return out;
+}
+
 // What one day looks like, routine and prayers together, in time order.
 function dayPlan(routine, date) {
   const rows = routine.items.filter(item => routineRunsOn(item, date))
@@ -252,7 +293,7 @@ function syncPlan(desired, sent, todayDate) {
   });
   Object.entries(sent).forEach(([key, known]) => {
     if (want.has(key)) return;
-    const prayerDate = key.startsWith('prayer:') ? key.split(':')[1] : '';
+    const prayerDate = /^(prayer|nudge):/.test(key) ? key.split(':')[1] : '';
     if (prayerDate && prayerDate < todayDate) forget.push(key);
     else remove.push({ key, id: known.id });
   });

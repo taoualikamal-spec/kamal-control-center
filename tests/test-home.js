@@ -107,6 +107,8 @@ function moneyIn(h, amount, date, closesBlock = false) {
   c.deleteTransaction(back.id);
   check('undoing a move puts it back', c.homeSummary('2026-11-21').ready === 575);
   check('next month carries the moved amounts', c.envelopeMetrics('2026-12-02').family.balance === 575);
+  // The moves are dated November: look at November, whatever today's month is.
+  c.setSelectedMonth('2026-11');
   c.renderTransactions();
   check('the money list shows a move with Undo', h.getEl('#transactionRows').innerHTML.includes('Moved between boxes') && h.getEl('#transactionRows').innerHTML.includes('>Undo<'));
 }

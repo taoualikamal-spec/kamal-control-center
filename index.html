@@ -33,7 +33,19 @@
         <div class="page-heading">
           <div><p class="eyebrow" id="overviewDate"></p><h1 id="overviewTitle">Overview</h1><p class="lede">What to do next, then where you stand.</p></div>
         </div>
+        <button class="panel payback-entry routine-entry checkin-entry" type="button" data-open-tab="checkin">
+          <span><span class="eyebrow">Daily check-in</span><small id="checkinEntrySummary">Pick today’s one move. 30 seconds.</small></span>
+          <span class="payback-entry-arrow" aria-hidden="true">&rarr;</span>
+        </button>
         <div class="overview" id="overviewCards"></div>
+      </section>
+
+      <!-- ============ CHECK-IN ============ -->
+      <section id="checkin" class="page" aria-labelledby="checkinTitle">
+        <div class="page-heading">
+          <div><p class="eyebrow" id="checkinGreeting">Good morning.</p><h1 id="checkinTitle">Check-in</h1><p class="lede">One small thing at a time. Under a minute.</p></div>
+        </div>
+        <div class="checkin" id="checkinCards"></div>
       </section>
 
       <!-- ============ DAY ============ -->
@@ -468,6 +480,8 @@
         </section>
 
         <section class="panel">
+          <p class="settings-group-title">Check-in reminders</p>
+          <label class="check-row"><input type="checkbox" id="nudgeToggle"><span>Three short reminders a day<small>After Fajr: pick today’s one move. After Dhuhr: did it happen? After Isha: one number for today’s spending. They replace the 21:30 money reminder.</small></span></label>
           <p class="settings-group-title">Prayer times</p>
           <div id="prayerToggles"></div>
           <p class="small-note payback-tight" id="prayerPlaceNote"></p>

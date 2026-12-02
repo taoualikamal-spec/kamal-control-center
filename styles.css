@@ -764,3 +764,14 @@ input[type="range"] { padding: 0; background: transparent; border: 0; min-height
 .overview-earn-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; font-size: .86rem; color: var(--muted); }
 .overview-earn-line b, .overview-action small b { color: var(--text); }
 .overview-earn .progress-track { margin-top: 0; height: 9px; }
+
+/* Daily check-in */
+.checkin { display: grid; gap: 12px; }
+.checkin-card h2 { font-size: 1.15rem; margin: 2px 0 8px; }
+.checkin-choices { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.checkin-choices .secondary-button, .checkin-choices .primary-button { flex: 1 1 auto; min-height: 44px; }
+.checkin-box { flex: 1 1 40%; display: inline-flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line, #d9dee3); border-radius: 12px; font-weight: 600; cursor: pointer; }
+.checkin-box input { width: 18px; height: 18px; margin: 0; flex: none; }
+.checkin-box:has(input:checked) { border-color: var(--accent, #157a5a); box-shadow: 0 0 0 1px var(--accent, #157a5a) inset; }
+.checkin-own { margin-top: 8px; }
+.checkin-entry { margin-bottom: 12px; }

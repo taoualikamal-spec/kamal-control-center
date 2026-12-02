@@ -63,6 +63,7 @@ function defaultState() {
     home: normalizeHome(null),
     routine: normalizeRoutine(null),
     days: {},
+    checkins: {},
     months: {},
     years: {},
     dismissedInsights: [],
@@ -135,6 +136,7 @@ function loadState() {
     stored.home = normalizeHome(stored.home);
     stored.routine = normalizeRoutine(stored.routine);
     stored.days ||= {};
+    stored.checkins = stored.checkins && typeof stored.checkins === 'object' ? stored.checkins : {};
     stored.dismissedInsights ||= [];
     stored.months ||= {};
     stored.years ||= {};
@@ -1332,9 +1334,11 @@ function routineLiveNote(kind, date = today()) {
 function routineDesiredEvents(date = today()) {
   const routine = state.routine;
   const appUrl = routineAppUrl();
+  const items = routine.nudges.on ? routine.items.filter(item => item.live !== 'money') : routine.items;
   return [
-    ...routine.items.map(item => routineEvent(item, { fromDate: date, appUrl, liveNote: routineLiveNote(item.live, date) })),
-    ...prayerEvents(routine, date)
+    ...items.map(item => routineEvent(item, { fromDate: date, appUrl, liveNote: routineLiveNote(item.live, date) })),
+    ...prayerEvents(routine, date),
+    ...nudgeEvents(routine, date, PRAYER_DAYS_AHEAD, appUrl)
   ];
 }
 
@@ -1374,6 +1378,7 @@ function renderRoutineEntry() {
 }
 
 function renderRoutine() {
+  if ($('#nudgeToggle')) $('#nudgeToggle').checked = Boolean(state.routine.nudges.on);
   renderRoutineEntry();
   if (!$('#routineToday')) return;
   const routine = state.routine;
@@ -2681,6 +2686,7 @@ function handleOverviewClick(event) {
 function renderAll() {
   renderHeader();
   renderOverview();
+  renderCheckin();
   renderDay();
   renderMonth();
   renderYear();
@@ -2694,6 +2700,154 @@ function renderAll() {
   renderPayback();
   renderRoutine();
   renderSettings();
+}
+
+/* ---------- Daily check-in ----------
+   Opened from the three reminders. It asks one small thing at a time and
+   shows progress, never a debt total: opening the app should feel light. */
+function checkinFor(date = today()) {
+  state.checkins[date] ||= { move: '', result: '', spent: null, at: '' };
+  return state.checkins[date];
+}
+
+function peekCheckin(date) { return state.checkins[date] || null; }
+
+// The moves to choose from: the work that pays, then recent ones of your own.
+function checkinMoveChoices(date = today()) {
+  const earning = state.routine.items.filter(item => item.earns).map(item => item.title);
+  const recent = [];
+  for (let i = 1; i <= 14; i++) {
+    const past = peekCheckin(shiftDate(date, -i));
+    if (past && past.move && !earning.includes(past.move) && !recent.includes(past.move)) recent.push(past.move);
+  }
+  return [...earning, ...recent].slice(0, 6);
+}
+
+function chooseMove(title, date = today()) {
+  const move = String(title || '').trim().slice(0, 120);
+  if (!move) return false;
+  const day = checkinFor(date);
+  day.move = move; day.result = ''; day.at = new Date().toISOString();
+  saveState();
+  return true;
+}
+
+function markMove(result, date = today()) {
+  if (!['done', 'partly', 'not-yet'].includes(result)) return false;
+  const day = checkinFor(date);
+  if (!day.move) return false;
+  day.result = result; day.at = new Date().toISOString();
+  saveState();
+  return true;
+}
+
+// One number for the day. Zero is an answer too ("nothing today").
+function logDaySpent(amount, envelopeId, date = today()) {
+  const value = Math.round(Number(amount));
+  if (!Number.isFinite(value) || value < 0) return false;
+  const day = checkinFor(date);
+  if (value > 0) {
+    const box = state.settings.envelopes.find(item => item.id === envelopeId) || state.settings.envelopes.find(item => item.id === 'personal') || state.settings.envelopes[0];
+    state.transactions.push({ id: makeId(), type: 'expense', amount: value, date, envelopeId: box.id, note: 'Day total, from the check-in', fromCheckin: true, createdAt: new Date().toISOString() });
+  }
+  day.spent = (Number(day.spent) || 0) + value;
+  day.at = new Date().toISOString();
+  saveState();
+  return true;
+}
+
+function checkinDone(day) { return Boolean(day && (day.move || day.result || day.spent !== null)); }
+
+function checkinsThisWeek(date = today()) {
+  let count = 0;
+  for (let i = 0; i < 7; i++) if (checkinDone(peekCheckin(shiftDate(date, -i)))) count += 1;
+  return count;
+}
+
+// Two days in a row without the move done: suggest a smaller one.
+function needsSmallerMove(date = today()) {
+  const a = peekCheckin(shiftDate(date, -1));
+  const b = peekCheckin(shiftDate(date, -2));
+  return Boolean(a && a.move && a.result !== 'done' && b && b.move && b.result !== 'done');
+}
+
+function debtPaidThisMonth(date = today()) {
+  const month = date.slice(0, 7);
+  return state.transactions.filter(entry => entry.type === 'expense' && entry.envelopeId === 'debt' && String(entry.date).startsWith(month)).reduce((sum, entry) => sum + Number(entry.amount), 0);
+}
+
+function renderCheckin() {
+  const wrap = $('#checkinCards');
+  if (!wrap) return;
+  const date = today();
+  const day = peekCheckin(date) || { move: '', result: '', spent: null };
+  const yesterday = peekCheckin(shiftDate(date, -1));
+  const hour = Number(clockInZone(new Date()).slice(0, 2));
+  const greeting = hour < 12 ? 'Good morning.' : hour < 18 ? 'Good afternoon.' : 'Good evening.';
+  const cards = [];
+
+  if (yesterday && yesterday.move && !yesterday.result) {
+    cards.push(`<article class="panel checkin-card"><p class="eyebrow">Yesterday</p><h2>Did “${escapeHtml(yesterday.move)}” happen?</h2>
+      <div class="checkin-choices">${[['done', 'Done'], ['partly', 'Partly'], ['not-yet', 'Not yet']].map(([v, l]) => `<button type="button" class="secondary-button" data-checkin-mark="${v}" data-checkin-date="${shiftDate(date, -1)}">${l}</button>`).join('')}</div></article>`);
+  }
+
+  if (!day.move) {
+    const smaller = needsSmallerMove(date);
+    cards.push(`<article class="panel checkin-card"><p class="eyebrow">Today’s one move</p><h2>${smaller ? 'Make it small today. 10 minutes counts.' : 'What will bring money in today?'}</h2>
+      <div class="checkin-choices">${checkinMoveChoices(date).map(title => `<button type="button" class="secondary-button" data-checkin-move="${escapeHtml(title)}">${smaller ? '10 minutes: ' : ''}${escapeHtml(title)}</button>`).join('')}</div>
+      <form class="form-stack checkin-own" data-checkin-form="move"><label>Something else<input name="move" maxlength="120" placeholder="Reply to the Fiverr buyer"></label><button class="primary-button" type="submit">This is my move</button></form></article>`);
+  } else {
+    const label = { done: 'Done. Well done.', partly: 'Partly done. That still counts.', 'not-yet': 'Not yet. 10 minutes is enough to start.' }[day.result] || 'Did it happen yet?';
+    cards.push(`<article class="panel checkin-card"><p class="eyebrow">Today’s one move</p><h2>${escapeHtml(day.move)}</h2><p class="lede">${label}</p>
+      ${day.result === 'done' ? '' : `<div class="checkin-choices">${[['done', 'Done'], ['partly', 'Partly'], ['not-yet', 'Not yet']].map(([v, l]) => `<button type="button" class="secondary-button" data-checkin-mark="${v}" data-checkin-date="${date}">${l}</button>`).join('')}</div>`}
+      <button type="button" class="text-button" data-checkin-change>Choose another move</button></article>`);
+  }
+
+  const boxes = state.settings.envelopes.filter(box => box.id !== 'debt');
+  const spentNote = day.spent !== null ? `<p class="lede">${day.spent ? `${money(day.spent)} written down for today.` : 'Nothing spent today. Written down.'} Add more if you spend again.</p>` : '';
+  cards.push(`<article class="panel checkin-card"><p class="eyebrow">Today’s money</p><h2>What did you spend today?</h2>${spentNote}
+    <form class="form-stack" data-checkin-form="spent">
+      <label>One number, everything together<input name="amount" type="number" min="0" step="1" inputmode="numeric" placeholder="0"></label>
+      <div class="checkin-choices" role="radiogroup" aria-label="From which box">${boxes.map((box, i) => `<label class="checkin-box"><input type="radio" name="box" value="${box.id}" ${box.id === 'personal' || (i === 0 && !boxes.some(b => b.id === 'personal')) ? 'checked' : ''}><span>${escapeHtml(box.name)}</span></label>`).join('')}</div>
+      <div class="checkin-choices"><button class="primary-button" type="submit">Write it down</button><button class="secondary-button" type="button" data-checkin-nothing>Nothing today</button></div>
+    </form></article>`);
+
+  const week = checkinsThisWeek(date);
+  const paid = debtPaidThisMonth(date);
+  cards.push(`<article class="panel checkin-card checkin-progress"><p class="eyebrow">Your progress</p><h2>${week}/7 check-ins this week</h2>${paid ? `<p class="lede">${money(paid)} paid toward what you owe this month.</p>` : '<p class="lede">Small and often beats big and rare.</p>'}</article>`);
+
+  $('#checkinGreeting').textContent = greeting;
+  wrap.innerHTML = cards.join('');
+  const entry = $('#checkinEntrySummary');
+  if (entry) entry.textContent = day.move ? `Today: ${day.move}${day.result === 'done' ? ' · done' : ''}` : 'Pick today’s one move. 30 seconds.';
+}
+
+function handleCheckinClick(event) {
+  const move = event.target.closest('[data-checkin-move]');
+  if (move) { chooseMove(move.dataset.checkinMove); renderAll(); toast('That is today’s move.'); return; }
+  const mark = event.target.closest('[data-checkin-mark]');
+  if (mark) {
+    markMove(mark.dataset.checkinMark, mark.dataset.checkinDate || today());
+    renderAll();
+    toast({ done: 'Done. That is how it is built.', partly: 'Partly is still forward.', 'not-yet': 'Fine. 10 minutes is enough to start.' }[mark.dataset.checkinMark]);
+    return;
+  }
+  if (event.target.closest('[data-checkin-change]')) { const day = checkinFor(); day.move = ''; day.result = ''; saveState(); renderCheckin(); return; }
+  if (event.target.closest('[data-checkin-nothing]')) { logDaySpent(0); renderAll(); toast('Nothing spent today. Written down.'); }
+}
+
+function handleCheckinSubmit(event) {
+  const form = event.target.closest('[data-checkin-form]');
+  if (!form) return;
+  event.preventDefault();
+  if (form.dataset.checkinForm === 'move') {
+    if (chooseMove(form.querySelector('[name="move"]').value)) { renderAll(); toast('That is today’s move.'); }
+    return;
+  }
+  const amount = form.querySelector('[name="amount"]').value;
+  const box = (form.querySelector('[name="box"]:checked') || {}).value;
+  if (amount === '' ) return;
+  if (logDaySpent(amount, box)) { renderAll(); toast(Number(amount) ? `${money(amount)} written down.` : 'Nothing spent today. Written down.'); }
 }
 
 function escapeHtml(value) {
@@ -3075,10 +3229,10 @@ function deleteCraving(id) {
    Every move is a real history entry, so the phone's back button goes back
    through the app instead of leaving it. The address also names the page,
    so a refresh stays put. */
-const TABS = ['overview', 'day', 'month', 'year', 'time', 'body', 'routine', 'home', 'payback', 'settings'];
+const TABS = ['overview', 'checkin', 'day', 'month', 'year', 'time', 'body', 'routine', 'home', 'payback', 'settings'];
 // Time and Waiting are opened from Day, and Home and Pay back from Month. None is its
 // own tab, so the tab they came from stays lit while you are inside them.
-const TAB_PARENT = { time: 'day', body: 'day', routine: 'day', home: 'month', payback: 'month' };
+const TAB_PARENT = { checkin: 'overview', time: 'day', body: 'day', routine: 'day', home: 'month', payback: 'month' };
 const scrollMemory = {};
 
 function tabFromHash() {
@@ -3169,6 +3323,13 @@ function registerEvents() {
     state.routine.prayers.on[box.dataset.prayerToggle] = box.checked;
     saveState(); renderRoutine();
   });
+  $('#nudgeToggle').addEventListener('change', event => {
+    state.routine.nudges.on = event.target.checked;
+    saveState(); renderRoutine();
+    toast(event.target.checked ? 'Check-in reminders on. Send to Google Calendar to get them.' : 'Check-in reminders off. They leave the calendar at the next send.');
+  });
+  $('#checkin').addEventListener('click', handleCheckinClick);
+  $('#checkin').addEventListener('submit', handleCheckinSubmit);
   $('#prayerPlaceForm').addEventListener('submit', savePrayerPlace);
   $('#googleClientForm').addEventListener('submit', saveGoogleClient);
   $('#googleChangeClient').addEventListener('click', () => { changingGoogleClient = true; renderRoutine(); $('#googleClientInput').focus(); });
